@@ -30,7 +30,7 @@ hookbox listening on http://127.0.0.1:8787
 - **Readable terminal inspector** — colorized method, path, headers, and pretty-printed JSON payloads (honors `NO_COLOR` and `--no-color`).
 - **Local JSONL persistence** — appends every webhook to `webhooks.jsonl` with sequential IDs (`#1`, `#2`, ...) that survive restarts.
 - **HMAC-SHA256 verification** — constant-time verification for `sha256=<hex>` or bare `<hex>` signatures on any header.
-- **Live forwarding & offline replay** — forward incoming requests live, or replay any stored webhook verbatim later with optional header overrides.
+- **Live forwarding, offline replay & curl export** — forward incoming requests live, replay any stored webhook verbatim later, or export any capture as a copy-pasteable `curl` command.
 
 ## Install
 
@@ -77,10 +77,10 @@ hookbox [listen] [flags]
 
 ### `hookbox list`
 
-List captured webhooks in a table (alias: `ls`).
+List captured webhooks in a table (alias: `ls`), with optional method and path-prefix filters.
 
 ```bash
-hookbox list [--store webhooks.jsonl] [--limit 20] [--no-color]
+hookbox list [--store webhooks.jsonl] [--limit 20] [--method POST] [--path /webhooks] [--no-color]
 ```
 
 ### `hookbox show`
@@ -97,6 +97,24 @@ Replay a captured webhook verbatim to a target URL, with optional repeatable `--
 
 ```bash
 hookbox replay <id|last> --to http://localhost:3000/webhook [--store webhooks.jsonl] [--header "X-Debug: true"]
+```
+
+### `hookbox curl`
+
+Export a captured webhook as a properly shell-quoted, copy-pasteable `curl` command (with optional `--to` URL and repeatable `--header` overrides).
+
+```bash
+hookbox curl <id|last> [--store webhooks.jsonl] [--to http://localhost:3000/webhook] [--header "X-Debug: true"]
+```
+
+## Quick Test
+
+Send the sample payload from [examples/sample-webhook.json](examples/sample-webhook.json) to a running `hookbox` instance:
+
+```bash
+curl -X POST http://127.0.0.1:8787/webhooks/billing \
+  -H "Content-Type: application/json" \
+  --data-binary @examples/sample-webhook.json
 ```
 
 ## Related
