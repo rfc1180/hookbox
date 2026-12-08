@@ -19,7 +19,6 @@ const (
 	ansiRed     = "\033[31m"
 	ansiGreen   = "\033[32m"
 	ansiYellow  = "\033[33m"
-	ansiBlue    = "\033[34m"
 	ansiMagenta = "\033[35m"
 	ansiCyan    = "\033[36m"
 )
@@ -30,10 +29,9 @@ type Printer struct {
 	color bool
 }
 
-// NewPrinter creates a Printer that honors NO_COLOR and explicit disable flags.
+// NewPrinter creates a Printer that honors NO_COLOR and explicit --no-color.
 func NewPrinter(out io.Writer, noColor bool) *Printer {
-	useColor := !noColor && os.Getenv("NO_COLOR") == ""
-	return &Printer{out: out, color: useColor}
+	return &Printer{out: out, color: !noColor && os.Getenv("NO_COLOR") == ""}
 }
 
 func (p *Printer) paint(code, s string) string {
@@ -43,7 +41,7 @@ func (p *Printer) paint(code, s string) string {
 	return code + s + ansiReset
 }
 
-func (p *Printer) methodColor(method string) string {
+func methodColor(method string) string {
 	switch strings.ToUpper(method) {
 	case "POST":
 		return ansiGreen
@@ -58,7 +56,7 @@ func (p *Printer) methodColor(method string) string {
 	}
 }
 
-func (p *Printer) statusColor(code int) string {
+func statusColor(code int) string {
 	switch {
 	case code >= 200 && code < 300:
 		return ansiGreen
@@ -86,68 +84,44 @@ func (p *Printer) formatHMAC(status string) string {
 
 // PrintCapture writes a live incoming webhook capture to the terminal.
 func (p *Printer) PrintCapture(rec WebhookRecord) {
-	target := rec.Path
-	if rec.Query != "" {
-		target += "?" + rec.Query
-	}
-
-	ts := rec.Timestamp.Local().Format("15:04:05")
-	idStr := p.paint(ansiBold+ansiCyan, fmt.Sprintf("#%d", rec.ID))
-	methodStr := p.paint(ansiBold+p.methodColor(rec.Method), rec.Method)
-	pathStr := p.paint(ansiBold, target)
-	sizeStr := p.paint(ansiDim, formatBytes(rec.ContentLength))
-
-	headerLine := fmt.Sprintf("%s  %s  %s %s  (%s)", idStr, p.paint(ansiDim, ts), methodStr, pathStr, sizeStr)
+	line := fmt.Sprintf("%s  %s  %s %s  (%s)",
+		p.paint(ansiBold+ansiCyan, fmt.Sprintf("#%d", rec.ID)),
+		p.paint(ansiDim, rec.Timestamp.Local().Format("15:04:05")),
+		p.paint(ansiBold+methodColor(rec.Method), rec.Method),
+		p.paint(ansiBold, rec.RequestTarget()),
+		p.paint(ansiDim, formatBytes(rec.ContentLength)),
+	)
 	if rec.HMACStatus != "" {
-		headerLine += "  [" + p.formatHMAC(rec.HMACStatus) + "]"
+		line += "  [" + p.formatHMAC(rec.HMACStatus) + "]"
 	}
-	fmt.Fprintln(p.out, headerLine)
+	fmt.Fprintln(p.out, line)
 
-	// Print selected headers concisely.
-	keys := sortedHeaderKeys(rec.Headers)
-	for _, k := range keys {
-		vals := strings.Join(rec.Headers[k], ", ")
-		fmt.Fprintf(p.out, "  %s: %s\n", p.paint(ansiDim, k), vals)
+	for _, k := range sortedHeaderKeys(rec.Headers) {
+		fmt.Fprintf(p.out, "  %s: %s\n", p.paint(ansiDim, k), strings.Join(rec.Headers[k], ", "))
 	}
 
-	// Pretty-print body if present.
 	if rec.ContentLength > 0 {
 		fmt.Fprintln(p.out, indentLines(p.formatBody(rec), "  "))
 	}
 
 	if rec.ForwardURL != "" {
+		outcome := p.paint(statusColor(rec.ForwardStatus), fmt.Sprintf("%d", rec.ForwardStatus))
 		if rec.ForwardError != "" {
-			fmt.Fprintf(p.out, "  %s %s -> %s (%dms)\n",
-				p.paint(ansiMagenta, "forward"),
-				rec.ForwardURL,
-				p.paint(ansiRed, "ERROR: "+rec.ForwardError),
-				rec.ForwardMs,
-			)
-		} else {
-			statusStr := p.paint(p.statusColor(rec.ForwardStatus), fmt.Sprintf("%d", rec.ForwardStatus))
-			fmt.Fprintf(p.out, "  %s %s -> %s (%dms)\n",
-				p.paint(ansiMagenta, "forward"),
-				rec.ForwardURL,
-				statusStr,
-				rec.ForwardMs,
-			)
+			outcome = p.paint(ansiRed, "ERROR: "+rec.ForwardError)
 		}
+		fmt.Fprintf(p.out, "  %s %s -> %s (%dms)\n",
+			p.paint(ansiMagenta, "forward"), rec.ForwardURL, outcome, rec.ForwardMs)
 	}
 	fmt.Fprintln(p.out)
 }
 
 // PrintShow writes full details of a single stored webhook.
 func (p *Printer) PrintShow(rec WebhookRecord) {
-	target := rec.Path
-	if rec.Query != "" {
-		target += "?" + rec.Query
-	}
-
 	fmt.Fprintf(p.out, "%s  %s  %s %s\n",
 		p.paint(ansiBold+ansiCyan, fmt.Sprintf("#%d", rec.ID)),
 		p.paint(ansiDim, rec.Timestamp.Format(time.RFC3339)),
-		p.paint(ansiBold+p.methodColor(rec.Method), rec.Method),
-		p.paint(ansiBold, target),
+		p.paint(ansiBold+methodColor(rec.Method), rec.Method),
+		p.paint(ansiBold, rec.RequestTarget()),
 	)
 	fmt.Fprintf(p.out, "Size: %s", formatBytes(rec.ContentLength))
 	if rec.RemoteAddr != "" {
@@ -194,10 +168,7 @@ func (p *Printer) PrintList(records []WebhookRecord, limit int) {
 	tw := tabwriter.NewWriter(p.out, 0, 2, 2, ' ', 0)
 	fmt.Fprintln(tw, "ID\tTIMESTAMP\tMETHOD\tPATH\tSIZE\tHMAC\tFORWARD")
 	for _, rec := range records {
-		target := rec.Path
-		if rec.Query != "" {
-			target += "?" + rec.Query
-		}
+		target := rec.RequestTarget()
 		if len(target) > 48 {
 			target = target[:45] + "..."
 		}
@@ -228,7 +199,6 @@ func (p *Printer) PrintList(records []WebhookRecord, limit int) {
 
 // PrintReplay writes the outcome of a replay operation.
 func (p *Printer) PrintReplay(rec WebhookRecord, res ReplayResult) {
-	statusStr := p.paint(ansiBold+p.statusColor(res.StatusCode), res.Status)
 	fmt.Fprintf(p.out, "Replayed %s (%s %s) -> %s\n",
 		p.paint(ansiBold+ansiCyan, fmt.Sprintf("#%d", rec.ID)),
 		rec.Method,
@@ -236,7 +206,7 @@ func (p *Printer) PrintReplay(rec WebhookRecord, res ReplayResult) {
 		res.TargetURL,
 	)
 	fmt.Fprintf(p.out, "Status: %s  Latency: %dms  Size: %s\n",
-		statusStr,
+		p.paint(ansiBold+statusColor(res.StatusCode), res.Status),
 		res.Duration.Milliseconds(),
 		formatBytes(len(res.Body)),
 	)

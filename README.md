@@ -3,7 +3,7 @@
 Zero-dependency Go CLI to catch, inspect, store, and replay webhooks locally.
 
 ```text
-$ hookbox listen --port 8787 --hmac-secret whsec_demo --forward http://localhost:3000/webhook
+$ hookbox --port 8787 --hmac-secret whsec_demo --forward http://localhost:3000/webhook
 hookbox listening on http://127.0.0.1:8787
   store:   webhooks.jsonl
   forward: http://localhost:3000/webhook
@@ -25,9 +25,9 @@ hookbox listening on http://127.0.0.1:8787
 
 - **Single static binary, zero dependencies** — built purely on the Go standard library.
 - **Readable terminal inspector** — colorized method, path, headers, and pretty-printed JSON payloads (honors `NO_COLOR` and `--no-color`).
-- **Local JSONL persistence** — every webhook is appended to `webhooks.jsonl` with sequential IDs (`#1`, `#2`, ...) that survive restarts.
-- **HMAC-SHA256 verification** — verify signatures (`sha256=<hex>` or bare `<hex>`) in constant time on any header.
-- **Live forwarding & offline replay** — forward incoming requests to your local app live, or replay any captured webhook verbatim later with optional header overrides.
+- **Local JSONL persistence** — appends every webhook to `webhooks.jsonl` with sequential IDs (`#1`, `#2`, ...) that survive restarts.
+- **HMAC-SHA256 verification** — constant-time verification for `sha256=<hex>` or bare `<hex>` signatures on any header.
+- **Live forwarding & offline replay** — forward incoming requests live, or replay any stored webhook verbatim later with optional header overrides.
 
 ## Install
 
@@ -45,12 +45,14 @@ go build -o hookbox .
 
 ## Commands
 
-### `hookbox listen`
+Running bare `hookbox` (or passing flags directly like `hookbox --port 9000`) defaults to `hookbox listen`.
+
+### `hookbox [listen]`
 
 Start a local HTTP server to capture incoming webhooks.
 
 ```bash
-hookbox listen [flags]
+hookbox [listen] [flags]
 ```
 
 | Flag | Default | Description |
@@ -66,15 +68,15 @@ hookbox listen [flags]
 
 ### `hookbox list`
 
-List captured webhooks in a table.
+List captured webhooks in a table (alias: `ls`).
 
 ```bash
-hookbox list [--store webhooks.jsonl] [--limit 20]
+hookbox list [--store webhooks.jsonl] [--limit 20] [--no-color]
 ```
 
 ### `hookbox show`
 
-Display full headers and formatted body of a captured webhook by numeric ID or `last`.
+Display full headers and formatted body of a captured webhook by numeric ID or `last` (alias: `inspect`).
 
 ```bash
 hookbox show <id|last> [--store webhooks.jsonl] [--no-color]

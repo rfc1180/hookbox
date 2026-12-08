@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -370,5 +371,52 @@ func TestReplayValidationErrors(t *testing.T) {
 	}
 	if _, err := Replay(context.Background(), nil, rec, "http://127.0.0.1:1/x", []string{"BadHeaderNoColon"}); err == nil {
 		t.Fatalf("expected error for invalid header format")
+	}
+}
+
+func TestCLIDefaultListenAndMeta(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+
+	if code := run([]string{"--help"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "hookbox [listen flags]") {
+		t.Fatalf("--help failed: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"--version"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "hookbox ") {
+		t.Fatalf("--version failed: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"bogus"}, &stdout, &stderr); code != 2 || !strings.Contains(stderr.String(), "unknown command") {
+		t.Fatalf("unknown command failed: code=%d stderr=%q", code, stderr.String())
+	}
+
+	// Flag-first invocation defaults to `listen`.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	stdout.Reset()
+	stderr.Reset()
+	storePath := filepath.Join(t.TempDir(), "default-listen.jsonl")
+	code := runCtx(ctx, []string{"--port", "0", "--store", storePath, "--no-color"}, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "hookbox listening on http://127.0.0.1:") || !strings.Contains(stdout.String(), "hookbox stopped.") {
+		t.Fatalf("flag-first listen failed: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
+	}
+
+	// Bare invocation (no args) defaults to `listen`.
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	if err := os.Chdir(t.TempDir()); err != nil {
+		t.Fatalf("Chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+	stdout.Reset()
+	stderr.Reset()
+	code = runCtx(ctx, nil, &stdout, &stderr)
+	if code != 0 || !strings.Contains(stdout.String(), "hookbox listening on http://127.0.0.1:8787") {
+		t.Fatalf("bare listen failed: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
