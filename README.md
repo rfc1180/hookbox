@@ -37,6 +37,10 @@ hookbox listening on http://127.0.0.1:8787
 Download a prebuilt macOS/Linux binary from [GitHub Releases](https://github.com/rfc1180/hookbox/releases/latest), or install with Go:
 
 ```bash
+# Homebrew (macOS / Linux)
+brew install rfc1180/tap/hookbox
+
+# Or Go
 go install github.com/rfc1180/hookbox@latest
 ```
 
