@@ -158,10 +158,15 @@ func (p *Printer) PrintShow(rec WebhookRecord) {
 	}
 }
 
+// PrintNoMatches writes a message when list filters exclude all stored webhooks.
+func (p *Printer) PrintNoMatches() {
+	fmt.Fprintln(p.out, p.paint(ansiDim, "No webhooks match the given filters."))
+}
+
 // PrintList writes a tabular summary of captured webhooks (most recent last).
 func (p *Printer) PrintList(records []WebhookRecord, limit int) {
 	if len(records) == 0 {
-		fmt.Fprintln(p.out, "No webhooks captured yet.")
+		fmt.Fprintln(p.out, p.paint(ansiDim, "No webhooks captured yet."))
 		return
 	}
 	if limit > 0 && len(records) > limit {
@@ -179,12 +184,12 @@ func (p *Printer) PrintList(records []WebhookRecord, limit int) {
 		if rec.HMACStatus != "" {
 			hmacCol = rec.HMACStatus
 		}
-		fwdCol := "-"
+		fwdCol := p.paint(ansiDim, "-")
 		if rec.ForwardURL != "" {
 			if rec.ForwardError != "" {
-				fwdCol = "error"
+				fwdCol = p.paint(ansiRed, "error")
 			} else {
-				fwdCol = fmt.Sprintf("%d (%dms)", rec.ForwardStatus, rec.ForwardMs)
+				fwdCol = p.paint(statusColor(rec.ForwardStatus), fmt.Sprintf("%d (%dms)", rec.ForwardStatus, rec.ForwardMs))
 			}
 		}
 		fmt.Fprintf(tw, "#%d\t%s\t%s\t%s\t%s\t%s\t%s\n",

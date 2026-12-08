@@ -197,6 +197,31 @@ func (s *Store) Get(selector string) (WebhookRecord, error) {
 	return WebhookRecord{}, fmt.Errorf("webhook #%d not found in %q", id, s.path)
 }
 
+// FilterRecords returns webhooks matching optional HTTP method (case-insensitive)
+// and request path prefix filters.
+func FilterRecords(records []WebhookRecord, method, pathPrefix string) []WebhookRecord {
+	method = strings.TrimSpace(method)
+	pathPrefix = strings.TrimSpace(pathPrefix)
+	if pathPrefix != "" && !strings.HasPrefix(pathPrefix, "/") {
+		pathPrefix = "/" + pathPrefix
+	}
+	if method == "" && pathPrefix == "" {
+		return records
+	}
+
+	out := make([]WebhookRecord, 0, len(records))
+	for _, rec := range records {
+		if method != "" && !strings.EqualFold(rec.Method, method) {
+			continue
+		}
+		if pathPrefix != "" && !strings.HasPrefix(rec.Path, pathPrefix) {
+			continue
+		}
+		out = append(out, rec)
+	}
+	return out
+}
+
 // SignHMAC computes a lowercase hex HMAC-SHA256 signature with the "sha256=" prefix.
 func SignHMAC(secret string, body []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))

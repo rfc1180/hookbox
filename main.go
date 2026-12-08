@@ -181,6 +181,8 @@ func cmdList(args []string, stdout, stderr io.Writer) int {
 
 	storePath := fs.String("store", "webhooks.jsonl", "path to JSONL store file")
 	limit := fs.Int("limit", 20, "maximum number of recent webhooks to show (0 for all)")
+	methodFilter := fs.String("method", "", "filter by HTTP method (case-insensitive, e.g. POST)")
+	pathFilter := fs.String("path", "", "filter by request path prefix (e.g. /webhooks)")
 	noColor := fs.Bool("no-color", false, "disable ANSI colors")
 
 	if code, ok := parseFlags(fs, args); !ok {
@@ -198,7 +200,14 @@ func cmdList(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	NewPrinter(stdout, *noColor).PrintList(records, *limit)
+	printer := NewPrinter(stdout, *noColor)
+	filtered := FilterRecords(records, *methodFilter, *pathFilter)
+	if len(records) > 0 && len(filtered) == 0 {
+		printer.PrintNoMatches()
+		return 0
+	}
+
+	printer.PrintList(filtered, *limit)
 	return 0
 }
 
