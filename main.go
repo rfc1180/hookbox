@@ -45,6 +45,8 @@ func runCtx(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return cmdShow(args[1:], stdout, stderr)
 	case "replay":
 		return cmdReplay(ctx, args[1:], stdout, stderr)
+	case "curl":
+		return cmdCurl(args[1:], stdout, stderr)
 	case "version", "-v", "--version":
 		fmt.Fprintf(stdout, "hookbox %s\n", version)
 		return 0
@@ -73,6 +75,7 @@ Commands:
   list     List captured webhooks from the local JSONL store
   show     Display full headers and body of a captured webhook (<id|last>)
   replay   Replay a captured webhook (<id|last>) to a target URL
+  curl     Export a captured webhook (<id|last>) as a copy-pasteable curl command
   version  Print hookbox version
 
 Run 'hookbox <command> -h' for command-specific flags.
@@ -279,6 +282,49 @@ func cmdReplay(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 
 	NewPrinter(stdout, *noColor).PrintReplay(rec, res)
+	return 0
+}
+
+func cmdCurl(args []string, stdout, stderr io.Writer) int {
+	selector, flagArgs := extractLeadingPositional(args)
+
+	fs := flag.NewFlagSet("curl", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	storePath := fs.String("store", "webhooks.jsonl", "path to JSONL store file")
+	toURL := fs.String("to", "", "optional target URL (defaults to recorded forward URL or http://127.0.0.1:8787<path>)")
+	var headers stringSliceFlag
+	fs.Var(&headers, "header", "extra or override header in Key:Value format (repeatable)")
+
+	if code, ok := parseFlags(fs, flagArgs); !ok {
+		return code
+	}
+	if selector == "" {
+		selector = fs.Arg(0)
+	}
+	if selector == "" {
+		fmt.Fprintln(stderr, "hookbox curl: missing webhook id (usage: hookbox curl <id|last> [--store webhooks.jsonl] [--to <url>])")
+		return 2
+	}
+
+	store, err := NewStore(*storePath)
+	if err != nil {
+		fmt.Fprintf(stderr, "hookbox curl: %v\n", err)
+		return 1
+	}
+	rec, err := store.Get(selector)
+	if err != nil {
+		fmt.Fprintf(stderr, "hookbox curl: %v\n", err)
+		return 1
+	}
+
+	cmd, err := FormatCurl(rec, *toURL, headers)
+	if err != nil {
+		fmt.Fprintf(stderr, "hookbox curl: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintln(stdout, cmd)
 	return 0
 }
 

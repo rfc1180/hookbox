@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -265,4 +268,109 @@ func formatBytes(n int) string {
 	default:
 		return fmt.Sprintf("%.1fMB", float64(n)/(1024*1024))
 	}
+}
+
+// FormatCurl renders a captured webhook as a copy-pasteable curl command.
+func FormatCurl(rec WebhookRecord, targetURL string, extraHeaders []string) (string, error) {
+	resolvedURL, err := resolveCurlURL(rec, targetURL)
+	if err != nil {
+		return "", err
+	}
+
+	method := rec.Method
+	if method == "" {
+		method = http.MethodPost
+	}
+
+	headers := make(http.Header)
+	for k, vals := range rec.Headers {
+		canon := http.CanonicalHeaderKey(k)
+		if hopByHopHeaders[canon] {
+			continue
+		}
+		for _, v := range vals {
+			headers.Add(canon, v)
+		}
+	}
+	for _, h := range extraHeaders {
+		k, v, ok := strings.Cut(h, ":")
+		if !ok || strings.TrimSpace(k) == "" {
+			return "", fmt.Errorf("invalid header %q (expected Key:Value)", h)
+		}
+		headers.Set(strings.TrimSpace(k), strings.TrimSpace(v))
+	}
+
+	rawBody, err := rec.RawBody()
+	if err != nil {
+		return "", fmt.Errorf("decode webhook body: %w", err)
+	}
+
+	methodArg := method
+	if !isSafeShellToken(methodArg) {
+		methodArg = shellQuote(methodArg)
+	}
+
+	parts := []string{fmt.Sprintf("curl -X %s", methodArg)}
+	for _, k := range sortedHeaderKeys(headers) {
+		for _, v := range headers[k] {
+			parts = append(parts, fmt.Sprintf("  -H %s", shellQuote(k+": "+v)))
+		}
+	}
+
+	var prefix string
+	if len(rawBody) > 0 {
+		if rec.BodyBase64 {
+			encoded := base64.StdEncoding.EncodeToString(rawBody)
+			prefix = fmt.Sprintf("printf '%%s' %s | base64 -d | ", shellQuote(encoded))
+			parts = append(parts, "  --data-binary @-")
+		} else {
+			parts = append(parts, fmt.Sprintf("  --data-raw %s", shellQuote(string(rawBody))))
+		}
+	}
+
+	parts = append(parts, "  "+shellQuote(resolvedURL))
+	return prefix + strings.Join(parts, " \\\n"), nil
+}
+
+func resolveCurlURL(rec WebhookRecord, targetURL string) (string, error) {
+	if targetURL == "" {
+		if rec.ForwardURL != "" {
+			targetURL = rec.ForwardURL
+		} else {
+			path := rec.Path
+			if path == "" {
+				path = "/"
+			} else if !strings.HasPrefix(path, "/") {
+				path = "/" + path
+			}
+			targetURL = "http://127.0.0.1:8787" + path
+		}
+	}
+
+	u, err := url.Parse(targetURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return "", fmt.Errorf("invalid target URL %q", targetURL)
+	}
+	if u.RawQuery == "" && rec.Query != "" {
+		u.RawQuery = rec.Query
+	}
+	return u.String(), nil
+}
+
+// shellQuote wraps s in POSIX single quotes, escaping embedded single quotes.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func isSafeShellToken(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
