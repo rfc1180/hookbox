@@ -1,5 +1,8 @@
 # hookbox
 
+[![CI](https://github.com/rfc1180/hookbox/actions/workflows/ci.yml/badge.svg)](https://github.com/rfc1180/hookbox/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 Zero-dependency Go CLI to catch, inspect, store, and replay webhooks locally.
 
 ```text
@@ -30,6 +33,8 @@ hookbox listening on http://127.0.0.1:8787
 - **Live forwarding & offline replay** — forward incoming requests live, or replay any stored webhook verbatim later with optional header overrides.
 
 ## Install
+
+Download a prebuilt macOS/Linux binary from [GitHub Releases](https://github.com/rfc1180/hookbox/releases/latest), or install with Go:
 
 ```bash
 go install github.com/rfc1180/hookbox@latest
@@ -89,6 +94,11 @@ Replay a captured webhook verbatim to a target URL, with optional repeatable `--
 ```bash
 hookbox replay <id|last> --to http://localhost:3000/webhook [--store webhooks.jsonl] [--header "X-Debug: true"]
 ```
+
+## Related
+
+- [httpprobe](https://github.com/rfc1180/httpprobe) — concurrent HTTP/API latency profiler & CI SLA gate
+- [certwatch](https://github.com/rfc1180/certwatch) — bulk TLS/SSL certificate & expiry monitor
 
 ## License
 
