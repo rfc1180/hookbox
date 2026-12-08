@@ -1,0 +1,12 @@
+{
+  "id": "evt_01J9EXAMPLE8421",
+  "type": "invoice.paid",
+  "created": "2026-04-01T14:22:08Z",
+  "data": {
+    "invoice_id": "inv_2026_0042",
+    "customer": "acme-corp",
+    "amount": 4900,
+    "currency": "usd",
+    "status": "paid"
+  }
+}
