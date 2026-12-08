@@ -420,3 +420,258 @@ func TestCLIDefaultListenAndMeta(t *testing.T) {
 		t.Fatalf("bare listen failed: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }
+
+func TestFormatCurl(t *testing.T) {
+	t.Run("json post strips hop-by-hop headers and escapes quotes", func(t *testing.T) {
+		rec := WebhookRecord{
+			Method: http.MethodPost,
+			Path:   "/webhooks/stripe",
+			Query:  "env=prod",
+			Headers: map[string][]string{
+				"Content-Type":   {"application/json"},
+				"Host":           {"127.0.0.1:8787"},
+				"Content-Length": {"32"},
+				"Connection":     {"keep-alive"},
+				"X-Note":         {"it's live"},
+			},
+		}
+		rec.SetBody([]byte(`{"msg":"it's paid"}`))
+
+		got, err := FormatCurl(rec, "", []string{"X-Debug: true"})
+		if err != nil {
+			t.Fatalf("FormatCurl: %v", err)
+		}
+
+		for _, want := range []string{
+			"curl -X POST",
+			`-H 'Content-Type: application/json'`,
+			`-H 'X-Debug: true'`,
+			`-H 'X-Note: it'\''s live'`,
+			`--data-raw '{"msg":"it'\''s paid"}'`,
+			`'http://127.0.0.1:8787/webhooks/stripe?env=prod'`,
+		} {
+			if !strings.Contains(got, want) {
+				t.Fatalf("FormatCurl output missing %q:\n%s", want, got)
+			}
+		}
+		for _, forbidden := range []string{"Host:", "Content-Length:", "Connection:"} {
+			if strings.Contains(got, forbidden) {
+				t.Fatalf("FormatCurl output should strip hop-by-hop header %q:\n%s", forbidden, got)
+			}
+		}
+	})
+
+	t.Run("uses forward URL by default and respects --to override", func(t *testing.T) {
+		rec := WebhookRecord{
+			Method:     http.MethodDelete,
+			Path:       "/items/42",
+			Query:      "force=1",
+			ForwardURL: "http://localhost:4000/ingest",
+		}
+
+		gotDefault, err := FormatCurl(rec, "", nil)
+		if err != nil {
+			t.Fatalf("FormatCurl default: %v", err)
+		}
+		if !strings.Contains(gotDefault, "curl -X DELETE") || !strings.Contains(gotDefault, `'http://localhost:4000/ingest?force=1'`) {
+			t.Fatalf("unexpected default curl:\n%s", gotDefault)
+		}
+		if strings.Contains(gotDefault, "--data-raw") {
+			t.Fatalf("empty body should omit --data-raw:\n%s", gotDefault)
+		}
+
+		gotOverride, err := FormatCurl(rec, "https://api.example.com/hook?v=2", nil)
+		if err != nil {
+			t.Fatalf("FormatCurl override: %v", err)
+		}
+		if !strings.Contains(gotOverride, `'https://api.example.com/hook?v=2'`) {
+			t.Fatalf("expected --to query to be preserved:\n%s", gotOverride)
+		}
+	})
+
+	t.Run("binary payload uses base64 pipe and data-binary", func(t *testing.T) {
+		rec := WebhookRecord{
+			Method: http.MethodPost,
+			Path:   "/bin",
+		}
+		rec.SetBody([]byte{0xff, 0x00, 0xfe, 0x01})
+
+		got, err := FormatCurl(rec, "http://localhost:8080/bin", nil)
+		if err != nil {
+			t.Fatalf("FormatCurl binary: %v", err)
+		}
+		if !strings.Contains(got, "base64 -d | curl -X POST") || !strings.Contains(got, "--data-binary @-") {
+			t.Fatalf("unexpected binary curl output:\n%s", got)
+		}
+	})
+
+	t.Run("validation errors", func(t *testing.T) {
+		rec := WebhookRecord{Method: http.MethodPost, Path: "/x"}
+		if _, err := FormatCurl(rec, "not-a-url", nil); err == nil {
+			t.Fatalf("expected error for invalid URL")
+		}
+		if _, err := FormatCurl(rec, "http://localhost:3000/x", []string{"MissingColon"}); err == nil {
+			t.Fatalf("expected error for invalid header")
+		}
+	})
+}
+
+func TestCLICurlCommand(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "curl.jsonl")
+	store, err := NewStore(storePath)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	r1 := WebhookRecord{
+		Timestamp: time.Date(2026, 4, 3, 9, 0, 0, 0, time.UTC),
+		Method:    http.MethodPost,
+		Path:      "/events",
+		Headers:   map[string][]string{"Content-Type": {"application/json"}, "X-Token": {"old"}},
+	}
+	r1.SetBody([]byte(`{"event":"order.paid"}`))
+	if err := store.Append(&r1); err != nil {
+		t.Fatalf("Append: %v", err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{
+		"curl", "last",
+		"--store", storePath,
+		"--to", "http://localhost:3000/webhook",
+		"--header", "X-Token: new",
+	}, &stdout, &stderr)
+	if code != 0 {
+		t.Fatalf("curl failed (code %d): %s", code, stderr.String())
+	}
+	out := stdout.String()
+	for _, want := range []string{
+		"curl -X POST",
+		`-H 'X-Token: new'`,
+		`--data-raw '{"event":"order.paid"}'`,
+		`'http://localhost:3000/webhook'`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("CLI curl output missing %q:\n%s", want, out)
+		}
+	}
+
+	// Missing id -> exit code 2
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"curl", "--store", storePath}, &stdout, &stderr); code != 2 {
+		t.Fatalf("expected exit code 2 for missing id, got %d (stderr=%q)", code, stderr.String())
+	}
+
+	// Non-existent id -> exit code 1
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"curl", "999", "--store", storePath}, &stdout, &stderr); code != 1 {
+		t.Fatalf("expected exit code 1 for unknown id, got %d (stderr=%q)", code, stderr.String())
+	}
+}
+
+func TestFilterRecordsAndListCLI(t *testing.T) {
+	storePath := filepath.Join(t.TempDir(), "filter.jsonl")
+	store, err := NewStore(storePath)
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+
+	seed := []WebhookRecord{
+		{Timestamp: time.Date(2026, 4, 3, 10, 0, 0, 0, time.UTC), Method: http.MethodPost, Path: "/webhooks/stripe"},
+		{Timestamp: time.Date(2026, 4, 3, 10, 1, 0, 0, time.UTC), Method: http.MethodPut, Path: "/webhooks/github"},
+		{Timestamp: time.Date(2026, 4, 3, 10, 2, 0, 0, time.UTC), Method: http.MethodPost, Path: "/health"},
+	}
+	for i := range seed {
+		seed[i].SetBody([]byte(`{}`))
+		if err := store.Append(&seed[i]); err != nil {
+			t.Fatalf("Append %d: %v", i, err)
+		}
+	}
+
+	all, err := store.LoadAll()
+	if err != nil {
+		t.Fatalf("LoadAll: %v", err)
+	}
+	if got := FilterRecords(all, "", ""); len(got) != 3 {
+		t.Fatalf("empty filter expected 3, got %d", len(got))
+	}
+	if got := FilterRecords(all, "post", ""); len(got) != 2 {
+		t.Fatalf("method=post expected 2, got %d", len(got))
+	}
+	if got := FilterRecords(all, "", "webhooks"); len(got) != 2 {
+		t.Fatalf("path=webhooks (no leading slash) expected 2, got %d", len(got))
+	}
+	if got := FilterRecords(all, "POST", "/webhooks"); len(got) != 1 || got[0].Path != "/webhooks/stripe" {
+		t.Fatalf("combined filter mismatch: %+v", got)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"list", "--store", storePath, "--method", "post", "--path", "/webhooks", "--no-color"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("list filtered failed (code %d): %s", code, stderr.String())
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "/webhooks/stripe") || strings.Contains(out, "/webhooks/github") || strings.Contains(out, "/health") {
+		t.Fatalf("unexpected filtered list output:\n%s", out)
+	}
+
+	// No matches case
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"list", "--store", storePath, "--method", "DELETE", "--no-color"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("list no-match failed (code %d): %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "No webhooks match the given filters.") {
+		t.Fatalf("expected no-match message, got:\n%s", stdout.String())
+	}
+}
+
+func TestNoColorEnv(t *testing.T) {
+	rec := WebhookRecord{
+		ID:            1,
+		Timestamp:     time.Date(2026, 4, 3, 12, 0, 0, 0, time.UTC),
+		Method:        http.MethodPost,
+		Path:          "/webhooks/stripe",
+		Headers:       map[string][]string{"Content-Type": {"application/json"}},
+		HMACHeader:    "X-Hub-Signature-256",
+		HMACStatus:    HMACValid,
+		ForwardURL:    "http://localhost:3000/hook",
+		ForwardStatus: http.StatusOK,
+		ForwardMs:     12,
+	}
+	rec.SetBody([]byte(`{"ok":true}`))
+
+	t.Run("NO_COLOR disables ANSI escapes across printers", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "1")
+		var buf bytes.Buffer
+		p := NewPrinter(&buf, false)
+		p.PrintCapture(rec)
+		p.PrintShow(rec)
+		p.PrintList([]WebhookRecord{rec}, 10)
+		p.PrintNoMatches()
+		p.PrintReplay(rec, ReplayResult{
+			TargetURL:  "http://localhost:3000/hook",
+			StatusCode: http.StatusOK,
+			Status:     "200 OK",
+			Duration:   5 * time.Millisecond,
+			Body:       []byte(`{"ok":true}`),
+		})
+		if strings.Contains(buf.String(), "\033[") {
+			t.Fatalf("expected zero ANSI escape codes when NO_COLOR=1, got:\n%q", buf.String())
+		}
+	})
+
+	t.Run("colors enabled when NO_COLOR unset and --no-color false", func(t *testing.T) {
+		t.Setenv("NO_COLOR", "")
+		var colorBuf, plainBuf bytes.Buffer
+		NewPrinter(&colorBuf, false).PrintList([]WebhookRecord{rec}, 10)
+		if !strings.Contains(colorBuf.String(), "\033[") {
+			t.Fatalf("expected ANSI escape codes when NO_COLOR is unset, got:\n%q", colorBuf.String())
+		}
+		NewPrinter(&plainBuf, true).PrintList([]WebhookRecord{rec}, 10)
+		if strings.Contains(plainBuf.String(), "\033[") {
+			t.Fatalf("expected zero ANSI escape codes when --no-color is true, got:\n%q", plainBuf.String())
+		}
+	})
+}
