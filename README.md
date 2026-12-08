@@ -1,0 +1,93 @@
+# hookbox
+
+Zero-dependency Go CLI to catch, inspect, store, and replay webhooks locally.
+
+```text
+$ hookbox listen --port 8787 --hmac-secret whsec_demo --forward http://localhost:3000/webhook
+hookbox listening on http://127.0.0.1:8787
+  store:   webhooks.jsonl
+  forward: http://localhost:3000/webhook
+  hmac:    X-Hub-Signature-256 (HMAC-SHA256)
+
+#1  14:22:08  POST /webhooks/github  (128B)  [HMAC: valid]
+  Content-Type: application/json
+  X-GitHub-Event: push
+  X-Hub-Signature-256: sha256=8f4c...
+  {
+    "ref": "refs/heads/main",
+    "repository": "acme/api",
+    "commits": 3
+  }
+  forward http://localhost:3000/webhook -> 200 (14ms)
+```
+
+## Features
+
+- **Single static binary, zero dependencies** — built purely on the Go standard library.
+- **Readable terminal inspector** — colorized method, path, headers, and pretty-printed JSON payloads (honors `NO_COLOR` and `--no-color`).
+- **Local JSONL persistence** — every webhook is appended to `webhooks.jsonl` with sequential IDs (`#1`, `#2`, ...) that survive restarts.
+- **HMAC-SHA256 verification** — verify signatures (`sha256=<hex>` or bare `<hex>`) in constant time on any header.
+- **Live forwarding & offline replay** — forward incoming requests to your local app live, or replay any captured webhook verbatim later with optional header overrides.
+
+## Install
+
+```bash
+go install github.com/rfc1180/hookbox@latest
+```
+
+Or build from source:
+
+```bash
+git clone https://github.com/rfc1180/hookbox.git
+cd hookbox
+go build -o hookbox .
+```
+
+## Commands
+
+### `hookbox listen`
+
+Start a local HTTP server to capture incoming webhooks.
+
+```bash
+hookbox listen [flags]
+```
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `--host` | `127.0.0.1` | Bind host |
+| `--port` | `8787` | Bind port |
+| `--store` | `webhooks.jsonl` | Path to local JSONL store |
+| `--forward` | *(none)* | Upstream URL to forward webhooks live |
+| `--status` | `200` | HTTP status code returned to webhook senders |
+| `--hmac-secret` | *(none)* | Shared secret for HMAC-SHA256 verification |
+| `--hmac-header` | `X-Hub-Signature-256` | Header containing the HMAC-SHA256 signature |
+| `--no-color` | `false` | Disable ANSI colors |
+
+### `hookbox list`
+
+List captured webhooks in a table.
+
+```bash
+hookbox list [--store webhooks.jsonl] [--limit 20]
+```
+
+### `hookbox show`
+
+Display full headers and formatted body of a captured webhook by numeric ID or `last`.
+
+```bash
+hookbox show <id|last> [--store webhooks.jsonl] [--no-color]
+```
+
+### `hookbox replay`
+
+Replay a captured webhook verbatim to a target URL, with optional repeatable `--header` overrides.
+
+```bash
+hookbox replay <id|last> --to http://localhost:3000/webhook [--store webhooks.jsonl] [--header "X-Debug: true"]
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
